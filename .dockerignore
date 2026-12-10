@@ -1,0 +1,23 @@
+# Keep secrets, local state and build output out of the image build context.
+.env
+.env.*
+.git
+.github
+.venv
+.claude
+.mcp.json
+.pytest_cache
+.playwright-mcp
+**/__pycache__
+*.pyc
+.index
+.index.tmp
+.cache
+.kb
+files
+web/node_modules
+web/dist
+tests
+docs
+deploy
+*.md

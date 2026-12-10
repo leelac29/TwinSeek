@@ -1,0 +1,52 @@
+# Production stack on the VM: the TwinSeek app behind Caddy (automatic HTTPS).
+# Managed by deploy/twinseek.sh, which sets TWINSEEK_IMAGE to an immutable digest.
+name: twinseek
+
+services:
+  app:
+    image: ${TWINSEEK_IMAGE:?set TWINSEEK_IMAGE}
+    restart: unless-stopped
+    env_file: app.env              # GEMINI_API_KEY, KB_LOGIN_USER, KB_LOGIN_PASSWORD (chmod 600)
+    environment:
+      KB_ALLOWED_HOSTS: "${TWINSEEK_DOMAIN:?set TWINSEEK_DOMAIN},127.0.0.1,localhost"
+      KB_DATA_DIR: /data
+    volumes:
+      - data:/data
+    expose:
+      - "8000"                     # private network only; never published on the host
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 6g
+    networks: [internal]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      TWINSEEK_DOMAIN: ${TWINSEEK_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [internal]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+volumes:
+  data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  internal:

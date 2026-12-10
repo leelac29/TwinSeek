@@ -1,0 +1,19 @@
+# TLS certificates come from Let's Encrypt automatically for TWINSEEK_DOMAIN.
+{$TWINSEEK_DOMAIN} {
+	encode zstd gzip
+
+	# Answers stream as NDJSON: flush every chunk immediately.
+	reverse_proxy app:8000 {
+		flush_interval -1
+	}
+
+	# Uploads are capped by the app (100 MB per request); stop anything bigger here.
+	request_body {
+		max_size 110MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+}

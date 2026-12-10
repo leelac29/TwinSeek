@@ -15,7 +15,9 @@ def private_dir(path: Path | str) -> Path:
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         if path.stat().st_uid == os.getuid():
-            os.chmod(path, 0o700)
+            # 0700 is the strictest usable mode for a directory (owner only; x lets the owner enter it).
+            # Semgrep's suggested 0644 would make document text readable by every local user.
+            os.chmod(path, 0o700)  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
     except (AttributeError, OSError):  # os.getuid is missing on Windows
         pass
     return path

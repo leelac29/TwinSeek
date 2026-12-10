@@ -5,11 +5,11 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
-from config import BASE_DIR, cfg
+from config import DATA_DIR, cfg
 from core.fs import private_dir
 from rag.pipeline import _build_system_prompt
 
-STATE_DIR = BASE_DIR / ".kb"
+STATE_DIR = DATA_DIR / ".kb"
 SETTINGS_FILE = STATE_DIR / "settings.json"
 HISTORY_FILE = STATE_DIR / "settings_history.jsonl"
 

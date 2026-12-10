@@ -93,7 +93,8 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts())
 
 
 def _kb() -> KnowledgeBase:
-    assert kb is not None
+    if kb is None:  # not an assert: python -O would strip it
+        raise RuntimeError("Knowledge base is not started")
     return kb
 
 
@@ -194,13 +195,13 @@ async def upload(request: Request):
     try:
         length = int(request.headers.get("content-length", ""))
     except ValueError:
-        raise _error(411, "Send the upload with a Content-Length header.")
+        raise _error(411, "Send the upload with a Content-Length header.") from None
     if length > MAX_REQUEST_BYTES:
         raise _error(413, f"Upload at most {MAX_REQUEST_BYTES // (1024 * 1024)} MB at a time.")
     try:
         form = await request.form(max_files=MAX_UPLOAD_FILES, max_fields=MAX_UPLOAD_FILES)
-    except Exception:
-        raise _error(400, f"Upload at most {MAX_UPLOAD_FILES} files at a time, as multipart form data.")
+    except Exception:  # noqa: BLE001 - any multipart parse failure is the client's fault
+        raise _error(400, f"Upload at most {MAX_UPLOAD_FILES} files at a time, as multipart form data.") from None
     try:
         files = [f for f in form.getlist("files") if isinstance(f, UploadFile)]
         if not files:
@@ -217,7 +218,7 @@ async def upload(request: Request):
             raise _error(422, "None of these files can be indexed.", rejected=rejected)
         job = _kb().start_job("add", paths=saved)
     except Busy as exc:
-        raise _error(409, str(exc))
+        raise _error(409, str(exc)) from None
     audit.record(request, "documents.upload", ",".join(p.name for p in saved),
                  replaced=replaced, rejected=[r["name"] for r in rejected], job=job["id"])
     return {"job": job, "rejected": rejected, "replaced": replaced}
@@ -228,7 +229,7 @@ def document(name: str):
     try:
         return _kb().document(name)
     except NotFound:
-        raise _error(404, "This document isn't in the knowledge base.")
+        raise _error(404, "This document isn't in the knowledge base.") from None
 
 
 @app.post("/api/documents/{name}/reindex")
@@ -238,9 +239,9 @@ def reindex_document(name: str, request: Request):
         audit.record(request, "documents.reindex", name, job=job["id"])
         return {"job": job}
     except NotFound:
-        raise _error(404, "This document isn't in the knowledge base.")
+        raise _error(404, "This document isn't in the knowledge base.") from None
     except Busy as exc:
-        raise _error(409, str(exc))
+        raise _error(409, str(exc)) from None
 
 
 @app.delete("/api/documents/{name}")
@@ -250,9 +251,9 @@ def remove_document(name: str, request: Request):
         audit.record(request, "documents.remove", name, job=job["id"])
         return {"job": job}
     except NotFound:
-        raise _error(404, "This document isn't in the knowledge base.")
+        raise _error(404, "This document isn't in the knowledge base.") from None
     except Busy as exc:
-        raise _error(409, str(exc))
+        raise _error(409, str(exc)) from None
 
 
 @app.post("/api/reindex")
@@ -262,7 +263,7 @@ def reindex_all(request: Request):
         audit.record(request, "index.rebuild", job=job["id"])
         return {"job": job}
     except Busy as exc:
-        raise _error(409, str(exc))
+        raise _error(409, str(exc)) from None
 
 
 @app.get("/api/jobs/current")
@@ -287,9 +288,9 @@ def put_settings(values: dict, request: Request):
                      job=(result.get("job") or {}).get("id"))
         return result
     except SettingsError as exc:
-        raise _error(422, "Fix the highlighted settings.", fields=exc.errors)
+        raise _error(422, "Fix the highlighted settings.", fields=exc.errors) from None
     except Busy as exc:
-        raise _error(409, str(exc))
+        raise _error(409, str(exc)) from None
 
 
 @app.post("/api/settings/estimate")

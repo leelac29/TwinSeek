@@ -69,7 +69,7 @@ def _split_text(text: str, chunk_size: int, overlap: int) -> List[str]:
 def _run_pdf_worker(mode: str, path: str | Path) -> dict:
     """Parse a PDF in a child process with CPU, memory and time limits (see pdf_worker.py)."""
     try:
-        r = subprocess.run(
+        r = subprocess.run(  # noqa: S603 - fixed argv, our own interpreter and worker; no shell
             [sys.executable, "-I", str(_PDF_WORKER), mode, str(Path(path).resolve())],
             capture_output=True, timeout=PDF_TIMEOUT_SECONDS, check=False,
         )
@@ -172,8 +172,8 @@ def load_text(path: str | Path) -> List[Chunk]:
 
 def load_documents(paths: List[str | Path]) -> List[Chunk]:
     chunks = []
-    for p in paths:
-        p = Path(p)
+    for raw in paths:
+        p = Path(raw)
         if p.suffix.lower() == ".pdf":
             chunks.extend(load_pdf(p))
         else:

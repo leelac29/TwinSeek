@@ -1,3 +1,4 @@
 # Tests and security checks. Not needed to run the app.
 pytest==9.2.0
 httpx==0.29.0
+pyyaml==6.0.4            # pre-deployment audit reads docker-compose.yml

@@ -2,6 +2,8 @@
 
 The knowledge base is replaced with a stub, so no Gemini calls or index files are involved.
 """
+from typing import ClassVar
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -13,7 +15,7 @@ WEB = {"X-KB-Token": API_TOKEN}
 
 
 class StubKB:
-    settings = {"kb_name": "x"}
+    settings: ClassVar[dict] = {"kb_name": "x"}
 
     def status(self):
         return {"ok": True, "job": None}

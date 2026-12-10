@@ -166,7 +166,7 @@ export default function Documents() {
             <div className="dz-icon"><IconUpload size={22} stroke={1.5} aria-hidden="true" /></div>
             <div className="dz-text">
               <h2 className="h-md">{drag ? 'Drop to add these files' : 'Add documents'}</h2>
-              <p>PDF or TXT, up to 25 MB each. Each page's text is read, split into passages and indexed for search. Documents already in the index are not embedded again.</p>
+              <p>PDF or TXT, up to 25 MB each. Each page&apos;s text is read, split into passages and indexed for search. Documents already in the index are not embedded again.</p>
             </div>
             <input
               id="files" className="sr" type="file" multiple accept=".pdf,.txt,application/pdf,text/plain"

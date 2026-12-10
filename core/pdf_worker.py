@@ -31,7 +31,7 @@ def _limit() -> None:
 
 def main() -> int:
     if len(sys.argv) != 3 or sys.argv[1] not in ("check", "pages"):
-        print("usage: pdf_worker.py check|pages <path>", file=sys.stderr)
+        print("usage: pdf_worker.py check|pages <path>", file=sys.stderr)  # noqa: T201 - CLI usage
         return 2
     mode, path = sys.argv[1], sys.argv[2]
     _limit()

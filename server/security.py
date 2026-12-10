@@ -27,7 +27,7 @@ from starlette.responses import JSONResponse, Response
 
 from server import auth
 
-TOKEN_HEADER = "x-kb-token"
+TOKEN_HEADER = "x-kb-token"  # noqa: S105 - a header name, not a secret
 # A new random token on every start, unless KB_API_TOKEN sets one (for scripts and the Vite dev server).
 API_TOKEN = os.environ.get("KB_API_TOKEN") or secrets.token_urlsafe(32)
 

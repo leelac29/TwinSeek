@@ -4,7 +4,7 @@ import json
 import re
 import time
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict
 
 import os
 from google import genai
@@ -13,7 +13,7 @@ from rich.panel import Panel
 from rich.markdown import Markdown
 
 from config import cfg
-from core.document_processor import Chunk, load_documents
+from core.document_processor import load_documents
 from core.vector_store import FAISSVectorStore, index_exists, legacy_index_exists
 from core.bm25_store import BM25Store
 from core.hybrid_search import HybridSearcher

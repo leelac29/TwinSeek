@@ -1,7 +1,11 @@
-from dataclasses import dataclass, field
+import os
+from dataclasses import dataclass
 from pathlib import Path
 
 BASE_DIR = Path(__file__).parent
+# Where documents, the index, the answer cache and .kb/ state live. Defaults to the
+# project folder; the Docker image sets KB_DATA_DIR=/data so all state is on one volume.
+DATA_DIR = Path(os.environ.get("KB_DATA_DIR") or BASE_DIR)
 
 @dataclass
 class Config:
@@ -28,10 +32,10 @@ class Config:
     memory_window: int = 6         # last N turns kept
 
     # Cache
-    cache_dir: Path = BASE_DIR / ".cache"
+    cache_dir: Path = DATA_DIR / ".cache"
     cache_ttl: int = 3600          # seconds
 
     # FAISS index path
-    index_dir: Path = BASE_DIR / ".index"
+    index_dir: Path = DATA_DIR / ".index"
 
 cfg = Config()

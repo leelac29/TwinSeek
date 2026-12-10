@@ -184,7 +184,7 @@ def test_same_name_twice_in_one_upload_is_rejected(tmp_path, monkeypatch):
     import threading
     kb.lock = threading.RLock()
     text = b"enough words here to be a real passage of text for the test " * 3
-    saved, rejected, replaced = kb.save_uploads([("a.txt", text), ("a.txt", text)])
+    saved, rejected, _replaced = kb.save_uploads([("a.txt", text), ("a.txt", text)])
     assert [p.name for p in saved] == ["a.txt"]
     assert rejected[0]["error"] == "This file name is listed twice in this upload"
 

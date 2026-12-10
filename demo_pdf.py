@@ -132,7 +132,6 @@ def _create_sample_pdf(output_path: Path) -> None:
             console.print(f"[yellow]fpdf2/reportlab not found. Created text file instead: {txt_path}[/]")
             console.print("[yellow]Install fpdf2: pip install fpdf2[/]")
             # Rename to use the txt file
-            import os
             output_path.write_bytes(txt_path.read_bytes())  # won't be real PDF, use as text
             output_path.unlink(missing_ok=True)
             output_path = txt_path

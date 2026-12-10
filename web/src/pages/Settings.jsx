@@ -64,7 +64,7 @@ export default function Settings() {
     return d
   }, (e) => setLoadErr(e.message))
 
-  useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load() }, [])
   useEffect(() => () => clearTimeout(timer.current), [])
 
   // Model checks run in the background when the server starts; pick up their results.
@@ -106,7 +106,7 @@ export default function Settings() {
       setFlash('error')
       setFlashMsg(`Saved, but re-indexing failed. ${job.error}`)
     }
-  }, [job, jobId]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [job, jobId])
 
   if (!form || !meta) {
     return (

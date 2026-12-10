@@ -22,7 +22,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 import numpy as np
 from google import genai
 
-from config import BASE_DIR, cfg
+from config import DATA_DIR, cfg
 from core.bm25_store import BM25Store
 from core.cache import QueryCache
 from core.document_processor import (
@@ -46,7 +46,7 @@ from rag.pipeline import UNTRUSTED_RULE, _build_user_prompt
 from server import evidence as E
 from server import settings as S
 
-FILES_DIR = BASE_DIR / "files"
+FILES_DIR = DATA_DIR / "files"
 INDEX_DIR = cfg.index_dir
 MANIFEST_NAME = "manifest.json"
 MODEL_STATUS_FILE = S.STATE_DIR / "model_status.json"
@@ -198,7 +198,7 @@ class KnowledgeBase:
     @staticmethod
     def _rel(path: Path) -> str:
         try:
-            return str(path.resolve().relative_to(BASE_DIR.resolve()))
+            return str(path.resolve().relative_to(DATA_DIR.resolve()))
         except ValueError:
             return str(path.resolve())
 
@@ -210,7 +210,7 @@ class KnowledgeBase:
         or with ..) is never followed: it maps to files/<name>, which may not exist.
         """
         p = Path(path)
-        p = (p if p.is_absolute() else BASE_DIR / p).resolve()
+        p = (p if p.is_absolute() else DATA_DIR / p).resolve()
         files = FILES_DIR.resolve()
         if files in p.parents:
             return p
@@ -495,7 +495,7 @@ class KnowledgeBase:
             self._build(job, manifest, targets, keep, emb, size, overlap)
             if kind == "remove" and doc:
                 self._archive_file(self._abs(existing[doc]["path"]))
-        except Exception as exc:  # the old index stays in place
+        except Exception as exc:  # noqa: BLE001 - job boundary; the old index stays in place
             with self.lock:
                 job.update(state="error", error=friendly_error(exc, f"models/{emb}" if emb else None), finished_at=now_iso())
 
@@ -683,15 +683,15 @@ class KnowledgeBase:
             try:
                 info = self._client.models.get(model=c["id"])
                 entry["limits"] = {"in": info.input_token_limit, "out": info.output_token_limit}
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - token limits are optional extras
+                log.debug("Could not read limits for %s: %s", c["id"], type(exc).__name__)
             try:
                 self._client.models.generate_content(
                     model=c["id"], contents="Reply with OK.",
                     config=genai.types.GenerateContentConfig(max_output_tokens=64),
                 )
                 entry["ok"] = True
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - classified by status code below
                 code = getattr(exc, "code", None)
                 # 402, 429 and 5xx say nothing about the model itself.
                 entry["ok"] = False if code in (400, 403, 404) else None
@@ -778,7 +778,7 @@ class KnowledgeBase:
                 if text:
                     parts.append(text)
                     yield {"type": "delta", "text": text}
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - stream boundary; shown as a friendly error
             if getattr(exc, "code", None) == 404 and stage_model == s["llm_model"]:
                 self._note_model(s["llm_model"], False)
             yield {"type": "error", "message": friendly_error(exc, stage_model)}

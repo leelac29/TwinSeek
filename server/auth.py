@@ -25,7 +25,7 @@ from starlette.responses import Response
 COOKIE = "kb_session"
 SESSION_SECONDS = 8 * 3600
 DEFAULT_USER = "test"
-DEFAULT_PASSWORD = "test"
+DEFAULT_PASSWORD = "test"  # noqa: S105 - demo default; startup warns and VM preflight refuses it
 
 log = logging.getLogger("kb")
 

@@ -7,6 +7,9 @@
 
 Fix these in the code or the repository before any shared or hosted deployment. Finding IDs match across all three files.
 
+> **Enforced automatically.** These findings are now release gates: lint rules, the PD-01…PD-10 audit checks and the VM
+> preflight in [docs/security/predeploy-audit.md](docs/security/predeploy-audit.md) fail the pipeline if any of them comes back.
+
 **Confidence labels**
 - **Confirmed:** read in the code.
 - **Plausible:** depends on runtime or browser behaviour that wasn't tested.

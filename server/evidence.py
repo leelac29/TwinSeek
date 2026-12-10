@@ -45,8 +45,8 @@ def normalize_citations(answer: str, n_sources: int) -> str:
     def repl(m: re.Match) -> str:
         body = re.sub(r"(?i)source|passage|context", "", m.group(1))
         nums: List[int] = []
-        for part in re.split(r"\s*(?:,|;|and)\s*", body.strip()):
-            part = part.strip()
+        for raw_part in re.split(r"\s*(?:,|;|and)\s*", body.strip()):
+            part = raw_part.strip()
             rng = re.fullmatch(r"(\d+)\s*[-–]\s*(\d+)", part)
             if rng:
                 a, b = int(rng.group(1)), int(rng.group(2))
@@ -71,8 +71,8 @@ def strip_citations(text: str) -> str:
 
 def _answer_units(answer: str) -> List[str]:
     units: List[str] = []
-    for line in answer.splitlines():
-        line = line.strip()
+    for raw_line in answer.splitlines():
+        line = raw_line.strip()
         if not line:
             units.append("")
             continue
@@ -241,7 +241,7 @@ def boundary_notes(groups: Sequence[Tuple[Optional[int], Sequence[Dict]]], heade
         notes.setdefault(cid, {"start": [], "end": []})[where].append(msg)
 
     pages = [g for g in groups if g[0] is not None and g[1]]  # TXT files have no pages
-    for gi, (page, plist) in enumerate(pages):
+    for gi, (_page, plist) in enumerate(pages):
         first, last = plist[0], plist[-1]
         if gi > 0:
             prev_page, prev = pages[gi - 1][0], pages[gi - 1][1][-1]

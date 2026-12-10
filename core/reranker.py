@@ -1,7 +1,6 @@
 from __future__ import annotations
 from typing import List, Dict, Any
 
-import numpy as np
 from rich.console import Console
 from rich.table import Table
 
@@ -32,7 +31,7 @@ class Reranker:
 
         scores = doc_vecs @ q_vec  # cosine sim (vectors are L2-normalised)
 
-        for doc, score in zip(docs, scores):
+        for doc, score in zip(docs, scores, strict=True):
             doc["rerank_score"] = float(score)
 
         reranked = sorted(docs, key=lambda x: x["rerank_score"], reverse=True)[:top_k]

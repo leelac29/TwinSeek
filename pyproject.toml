@@ -1,0 +1,64 @@
+# Lint configuration only (the app is not packaged). Run: uvx ruff@0.14.0 check
+# The rule set is tuned for this codebase: correctness and security rules are on; pure
+# style rules (pyupgrade annotations, magic numbers) are off to keep the signal high.
+[tool.ruff]
+target-version = "py311"
+line-length = 150   # long user-facing message strings are common here
+extend-exclude = [".venv", "web", "files"]
+
+[tool.ruff.lint]
+select = [
+  "E", "W", "F",   # pycodestyle + pyflakes
+  "B",             # bugbear: likely bugs
+  "S",             # bandit: security
+  "BLE",           # blind except
+  "ASYNC",         # blocking calls in async routes
+  "LOG", "G",      # logging misuse (e.g. f-strings that leak or break lazy formatting)
+  "T20",           # print() in server code
+  "PIE", "RET", "SIM",
+  "PLE", "PLW",    # pylint errors and warnings
+  "RUF",           # ruff-specific correctness
+  "TID251",        # banned APIs below
+  "TRY002", "TRY201", "TRY400",
+]
+ignore = [
+  "PLW0603",  # `global kb` in the FastAPI lifespan is intended
+  "RUF001",   # typographic quotes/dashes in user-facing strings are intended
+  "SIM105",   # contextlib.suppress is not clearer here
+  "SIM108",   # ternaries over long expressions read worse
+  "SIM905",   # str.split() word lists are clearer than 1,000-char literals
+  "RET504",   # assign-then-return reads better in a few places
+]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+# M2: pickle-based formats let anyone who can write .index/ or .cache/ run code.
+"pickle".msg = "Never unpickle (audit M2). Store JSON / .npy with allow_pickle=False."
+"marshal".msg = "Code-execution format (audit M2)."
+"shelve".msg = "pickle under the hood (audit M2)."
+"dill".msg = "pickle under the hood (audit M2)."
+"diskcache".msg = "Pickles values by default (audit M2). Use core.cache (SQLite + JSON)."
+"faiss.read_index".msg = "Index files must be .npy + JSON (audit M2)."
+"faiss.write_index".msg = "Index files must be .npy + JSON (audit M2)."
+"numpy.load".msg = "Use core.vector_store, which loads with allow_pickle=False (audit M2)."
+# H2: the API is same-origin only; CORS would re-open cross-site reads.
+"fastapi.middleware.cors".msg = "No CORS: the API is same-origin only (audit H2)."
+"starlette.middleware.cors".msg = "No CORS: the API is same-origin only (audit H2)."
+# M3: PDFs are parsed only in the resource-limited child process.
+"pypdf".msg = "Parse PDFs only in core/pdf_worker.py, the limited child process (audit M3)."
+# S3/S4: removed dependencies must not come back.
+"sentence_transformers".msg = "Removed (audit S3): pulls in torch + Hugging Face for nothing."
+"rank_bm25".msg = "Removed (audit S4): unmaintained. Use core.bm25_store."
+# General
+"os.system".msg = "Use subprocess with an argument list."
+"os.popen".msg = "Use subprocess with an argument list."
+"tempfile.mktemp".msg = "Race-prone. Use tempfile.mkstemp / NamedTemporaryFile."
+"random".msg = "Not for tokens or IDs. Use secrets (server) or hashlib (IDs)."
+
+[tool.ruff.lint.per-file-ignores]
+"core/pdf_worker.py" = ["TID251"]             # the one place allowed to import pypdf
+"core/vector_store.py" = ["TID251"]           # numpy.load with allow_pickle=False lives here
+"tests/**" = ["S101", "S105", "S106", "S108", "S603", "TID251", "PLW", "B017"]
+"server/app.py" = ["E402"]                    # env setup must run before importing the app modules
+"main.py" = ["E402", "T20"]                   # same; the CLI prints
+"rag/pipeline.py" = ["T20"]
+"scripts/**" = ["T20", "S603", "S607"]

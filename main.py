@@ -34,9 +34,9 @@ def main():
         pipeline.ingest(args.files, force=args.force_reindex)
     else:
         # Auto-scan the files/ folder for PDFs
-        from config import cfg
+        from config import DATA_DIR, cfg
         from core.vector_store import index_exists
-        files_dir = Path(__file__).parent / "files"
+        files_dir = DATA_DIR / "files"
         auto_files = list(files_dir.glob("*.pdf")) + list(files_dir.glob("*.txt"))
         if auto_files:
             console.print(f"[cyan]Auto-detected {len(auto_files)} file(s) from [bold]files/[/] folder.[/]")

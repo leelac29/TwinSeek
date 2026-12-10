@@ -105,7 +105,7 @@ export default function DocumentDetail() {
     }
   }
 
-  const groups = doc?.groups ?? []
+  const groups = useMemo(() => doc?.groups ?? [], [doc])
   const g = groups[Math.min(sel.g, Math.max(0, groups.length - 1))]
   const cur = g ? g.passages[Math.min(sel.p, g.passages.length - 1)] : null
   const total = doc?.passages ?? 0

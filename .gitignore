@@ -20,3 +20,7 @@ web/dist/
 
 # Playwright MCP screenshots and logs
 .playwright-mcp/
+
+# Pre-deployment audit reports (CI uploads them as artifacts)
+/predeploy-audit.md
+/predeploy-audit.json

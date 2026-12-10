@@ -23,6 +23,7 @@ Use it from the **command line** or the **web app** (React UI + FastAPI server).
 - [Configuration](#configuration)
 - [Project structure](#project-structure)
 - [Security](#security)
+- [Deployment (CI/CD + rollback)](#deployment-cicd--rollback)
 - [Development](#development)
 
 ---
@@ -303,6 +304,7 @@ Web server settings are environment variables:
 | `KB_RETENTION_DAYS` | `30` | Days to keep removed and replaced documents |
 | `KB_API_DOCS` | off | Set to `1` to serve OpenAPI docs at `/api/docs` |
 | `KB_MODEL_CHECK` | on | Set to `0` to skip the startup model check |
+| `KB_DATA_DIR` | project folder | Where `files/`, `.index/`, `.cache/` and `.kb/` live (the Docker image uses `/data`) |
 
 ---
 
@@ -313,6 +315,8 @@ Web server settings are environment variables:
 ├── main.py                  # CLI entry point
 ├── config.py                # Retrieval and model settings
 ├── run.sh                   # Starts the web app on 127.0.0.1
+├── Dockerfile               # Production image (UI build + FastAPI)
+├── deploy/                  # VM stack: compose, Caddy, deploy/rollback script, bootstrap
 ├── core/
 │   ├── document_processor.py  # PDF/text loading and sentence-aware chunking
 │   ├── pdf_worker.py          # Sandboxed PDF parsing (CPU, memory, time limits)
@@ -336,7 +340,9 @@ Web server settings are environment variables:
 │   └── audit.py             # Audit log
 ├── web/                     # React + Vite UI (Ask, Documents, Settings, Login)
 ├── tests/                   # HTTP and storage security tests (pytest)
-├── docs/security/           # Security journey and architecture diagrams
+├── scripts/predeploy_audit.py  # Pre-deployment security audit (PD-01…PD-10)
+├── pyproject.toml           # ruff lint rules, incl. banned APIs
+├── docs/                    # deployment.md; security/: predeploy-audit.md, journey diagrams
 ├── audit-*.md               # Security audit findings by deployment phase
 ├── files/                   # Your PDFs and text files
 └── requirements*.txt/.lock  # Pinned and hash-locked dependencies
@@ -385,18 +391,45 @@ For the full audit and how each finding was addressed, see
 
 ---
 
+## Deployment (CI/CD + rollback)
+
+One GitHub Actions workflow, `.github/workflows/pipeline.yml`, with three jobs:
+
+| Job | When | What |
+|---|---|---|
+| **`agent_ci`** | every PR, push to `main`, weekly | Lint → tests → security scans → image build + Trivy + smoke test → **pre-deployment security audit**; on `main`, pushes the image to GHCR pinned by digest |
+| **`agent_deploy`** | push to `main`, or manual *deploy* | **VM preflight**, then ships the digest to the Azure VM over `az ssh vm` (OIDC, no stored passwords); the VM snapshots data, starts the new release and health-checks it; then a public HTTPS smoke test |
+| **`agent_rollback`** | automatically if `agent_deploy` fails, or manual *rollback* | Returns to the previous release (or any earlier digest), optionally restoring the pre-release data snapshot |
+
+On the VM the app runs in Docker behind Caddy (automatic HTTPS), as a non-root user with a read-only
+filesystem; all state lives on one volume (`KB_DATA_DIR=/data`). If a new release isn't healthy within
+three minutes, the VM rolls itself back before the pipeline even notices.
+
+Manual rollback: **Actions → CI/CD → Run workflow → action: rollback**.
+Setup and details: [`docs/deployment.md`](docs/deployment.md). What every release is checked for, and why:
+[`docs/security/predeploy-audit.md`](docs/security/predeploy-audit.md).
+
+```bash
+docker build -t twinseek .     # build the same image locally
+```
+
+---
+
 ## Development
 
-**Tests**
+**Tests, lint and the pre-deployment audit** (the same gates CI runs):
 
 ```bash
 .venv/bin/pip install --require-hashes -r requirements-dev.lock
 .venv/bin/python -m pytest -q
+uvx ruff@0.14.0 check                     # Python: security rules + project banned APIs (pyproject.toml)
+(cd web && npm run lint)                  # UI: React + security rules (web/eslint.config.js), Node 22
+.venv/bin/python scripts/predeploy_audit.py --image twinseek:ci   # after: docker build -t twinseek:ci .
 ```
 
-**CI** (`.github/workflows/ci.yml`) runs on every pull request, on `main`, and weekly: pytest, `pip-audit`,
-`bandit`, `npm audit`, a web build, Semgrep, and a gitleaks secret scan over the whole history.
-Dependabot keeps pinned packages and actions up to date.
+**CI** runs as the `agent_ci` job of `.github/workflows/pipeline.yml` on every pull request, on `main`, and
+weekly — see [Deployment](#deployment-cicd--rollback). Dependabot keeps pinned packages, actions and base images
+up to date.
 
 **Updating dependencies.** Pins live in `requirements.txt`, `requirements-server.txt` and
 `requirements-dev.txt`. After changing one, regenerate the locks and audit them:

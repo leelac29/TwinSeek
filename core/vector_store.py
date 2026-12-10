@@ -42,7 +42,7 @@ class FAISSVectorStore:
             batch = texts[start: start + batch_size]
             vecs = model.embed(batch)
             self.index.add(vecs)
-            for i, c in enumerate(chunks[start: start + batch_size]):
+            for c in chunks[start: start + batch_size]:
                 self.texts.append(c.text)
                 self.metadata.append({**c.metadata, "chunk_id": c.chunk_id, "text": c.text})
 
@@ -54,7 +54,7 @@ class FAISSVectorStore:
             return []
         scores, indices = self.index.search(q_vec, k)
         results = []
-        for score, idx in zip(scores[0], indices[0]):
+        for score, idx in zip(scores[0], indices[0], strict=True):
             if idx == -1:
                 continue
             entry = dict(self.metadata[idx])
