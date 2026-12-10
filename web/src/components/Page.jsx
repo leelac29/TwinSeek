@@ -3,7 +3,8 @@ import { IconCheck } from '@tabler/icons-react'
 import { useStatus } from '../status.jsx'
 
 export function useTitle(page) {
-  const { status } = useStatus()
+  // No status before sign-in (the login screen sits outside StatusProvider).
+  const { status } = useStatus() || {}
   const kb = status?.kb_name ?? 'Knowledge base'
   useEffect(() => { document.title = `${page} · ${kb}` }, [page, kb])
 }

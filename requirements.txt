@@ -1,10 +1,10 @@
-faiss-cpu>=1.7.4
-sentence-transformers>=2.7.0
-rank-bm25>=0.2.2
-pypdf>=3.0.0
-python-dotenv>=1.0.0
-google-genai>=0.7.0
-diskcache>=5.6.0
-numpy>=1.24.0
-rich>=13.0.0
-tqdm>=4.66.0
+# Runtime for the CLI and the RAG core. Direct dependencies only, pinned exactly.
+# Install from the hash-locked file instead:  pip install --require-hashes -r requirements.lock
+# After changing a pin, regenerate the lock (see README, "Updating dependencies").
+faiss-cpu==1.16.1
+pypdf==7.3.1
+python-dotenv==1.2.4
+google-genai==3.8.0
+numpy==2.4.6
+rich==15.0.0
+tqdm==4.70.1

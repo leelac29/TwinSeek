@@ -49,10 +49,12 @@ function summaryText(n, c) {
 
 function CiteMarkdown({ text, sources, active, onCite, inert = false }) {
   const linked = useMemo(() => text.replace(/\[(\d{1,2})\](?!\()/g, '[$1](#cite-$1)'), [text])
+  // Answers can repeat text planted in a document, so nothing in them may reach
+  // another server: images are never loaded, and links are shown as plain text.
   const components = useMemo(() => ({
     a({ href, children }) {
       const m = /^#cite-(\d+)$/.exec(href || '')
-      if (!m) return <a className="lnk" href={href} target="_blank" rel="noreferrer noopener">{children}</a>
+      if (!m) return <span className="lnk-text" title={href || undefined}>{children}</span>
       const n = Number(m[1])
       if (inert) return <span className="cite" aria-hidden="true">{n}</span>
       const src = sources && sources[n - 1]
@@ -70,7 +72,17 @@ function CiteMarkdown({ text, sources, active, onCite, inert = false }) {
       )
     },
   }), [sources, active, onCite, inert])
-  return <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{linked}</ReactMarkdown>
+  return (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      components={components}
+      disallowedElements={['img']}
+      // Second guard: every URL except our own citation anchors is blanked before rendering.
+      urlTransform={(url) => (/^#cite-\d+$/.test(url) ? url : '')}
+    >
+      {linked}
+    </ReactMarkdown>
+  )
 }
 
 function Turn({ ex, active, onCite }) {

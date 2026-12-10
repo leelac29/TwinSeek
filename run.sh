@@ -1,23 +1,35 @@
 #!/usr/bin/env bash
 # Start the knowledge base web app on http://127.0.0.1:8000 (or $PORT).
-# Uses the project's .venv; builds the web UI first when its sources changed.
+#
+# This script only runs the app. It never installs packages or builds the UI,
+# so starting the service can't pull in new code. Set up once (or in CI):
+#   python3.11 -m venv .venv
+#   .venv/bin/pip install --require-hashes -r requirements.lock
+#   (cd web && npm ci && npm run build)
 set -euo pipefail
 cd "$(dirname "$0")"
 
 if [ ! -x .venv/bin/python ]; then
-  echo "No .venv found. Create it first: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r requirements-server.txt" >&2
+  echo "No .venv found. Create it first:" >&2
+  echo "  python3.11 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements.lock" >&2
   exit 1
 fi
-.venv/bin/python -c "import fastapi, uvicorn, multipart" 2>/dev/null || .venv/bin/pip install -q -r requirements-server.txt
-
-if [ ! -d web/node_modules ]; then
-  (cd web && npm install --no-audit --no-fund)
+if ! .venv/bin/python -c "import fastapi, uvicorn, multipart" 2>/dev/null; then
+  echo "The server packages are missing. Install them from the lockfile:" >&2
+  echo "  .venv/bin/pip install --require-hashes -r requirements.lock" >&2
+  exit 1
 fi
-if [ ! -f web/dist/index.html ] || [ -n "$(find web/src web/index.html web/public -newer web/dist/index.html -print -quit 2>/dev/null)" ]; then
-  (cd web && npm run build)
+
+if [ ! -f web/dist/index.html ]; then
+  echo "The web UI is not built. Build it first:  (cd web && npm ci && npm run build)" >&2
+  exit 1
+fi
+if [ -n "$(find web/src web/index.html web/public -newer web/dist/index.html -print -quit 2>/dev/null)" ]; then
+  echo "Note: web/src changed since the last build. Rebuild with: (cd web && npm run build)" >&2
 fi
 
 PORT="${PORT:-8000}"
 echo "Knowledge base: http://127.0.0.1:${PORT}"
 # Bound to localhost only: the API spends Gemini credits and accepts uploads, and has no login.
+# To share it, put a reverse proxy with TLS and sign-in in front; don't change this to 0.0.0.0.
 exec .venv/bin/python -m uvicorn server.app:app --host 127.0.0.1 --port "${PORT}"

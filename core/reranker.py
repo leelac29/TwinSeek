@@ -12,7 +12,7 @@ console = Console()
 
 
 class Reranker:
-    def __init__(self, model_name: str = cfg.reranker_model):
+    def __init__(self):
         # Uses Gemini embeddings (cosine similarity) — no PyTorch required
         self._embed = get_embedding_model()
 

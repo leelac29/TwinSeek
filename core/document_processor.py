@@ -1,12 +1,27 @@
 from __future__ import annotations
 import hashlib
+import json
 import re
+import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from pypdf import PdfReader
 from config import cfg
+
+_PDF_WORKER = Path(__file__).resolve().with_name("pdf_worker.py")
+PDF_TIMEOUT_SECONDS = 120
+MAX_PDF_PAGES = 1000           # must match pdf_worker.MAX_PAGES
+_EXIT_TOO_MANY_PAGES = 3       # pdf_worker.EXIT_TOO_MANY_PAGES
+
+
+class PdfError(ValueError):
+    """The PDF could not be read within the limits."""
+
+    def __init__(self, message: str, too_many_pages: bool = False):
+        super().__init__(message)
+        self.too_many_pages = too_many_pages
 
 
 @dataclass
@@ -16,7 +31,11 @@ class Chunk:
 
     @property
     def chunk_id(self) -> str:
-        return hashlib.md5(self.text.encode()).hexdigest()[:12]
+        # Includes where the passage came from, so the same text in two documents
+        # (or twice in one) gets two different IDs and citations don't merge.
+        m = self.metadata
+        key = json.dumps([m.get("source"), m.get("page"), m.get("chunk_index"), self.text])
+        return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
 def _split_text(text: str, chunk_size: int, overlap: int) -> List[str]:
@@ -47,10 +66,34 @@ def _split_text(text: str, chunk_size: int, overlap: int) -> List[str]:
     return [c for c in chunks if len(c.split()) >= 10]
 
 
+def _run_pdf_worker(mode: str, path: str | Path) -> dict:
+    """Parse a PDF in a child process with CPU, memory and time limits (see pdf_worker.py)."""
+    try:
+        r = subprocess.run(
+            [sys.executable, "-I", str(_PDF_WORKER), mode, str(Path(path).resolve())],
+            capture_output=True, timeout=PDF_TIMEOUT_SECONDS, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise PdfError(f"Reading {Path(path).name} took longer than {PDF_TIMEOUT_SECONDS} seconds") from None
+    if r.returncode == _EXIT_TOO_MANY_PAGES:
+        raise PdfError(f"More than {MAX_PDF_PAGES} pages", too_many_pages=True)
+    if r.returncode != 0:
+        raise PdfError(f"{Path(path).name} could not be read as a PDF")
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        raise PdfError(f"{Path(path).name} could not be read as a PDF") from None
+
+
+def check_pdf(path: str | Path) -> int:
+    """Open a PDF in the limited child process and return its page count, or raise PdfError."""
+    return int(_run_pdf_worker("check", path)["pages"])
+
+
 def read_pdf_pages(path: str | Path) -> List[Tuple[int, str]]:
     """Text of every page, numbered from 1. Pages without a text layer give ''."""
-    reader = PdfReader(str(path))
-    return [(n, page.extract_text() or "") for n, page in enumerate(reader.pages, start=1)]
+    pages = _run_pdf_worker("pages", path)["pages"]
+    return [(n, str(text)) for n, text in enumerate(pages, start=1)]
 
 
 def chunk_pdf_pages(

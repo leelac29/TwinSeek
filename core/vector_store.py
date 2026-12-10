@@ -1,8 +1,7 @@
 from __future__ import annotations
 import json
-import pickle
 from pathlib import Path
-from typing import List, Tuple, Dict, Any
+from typing import List, Dict, Any
 
 import faiss
 import numpy as np
@@ -10,6 +9,22 @@ import numpy as np
 from config import cfg
 from core.document_processor import Chunk
 from core.embeddings import get_embedding_model
+from core.fs import private_dir
+
+VECTORS_FILE = "vectors.npy"
+META_FILE = "metadata.json"
+# Files written by older versions. They are pickles, so they are never loaded.
+LEGACY_FILES = ("faiss.index", "metadata.pkl", "bm25.pkl")
+
+
+def index_exists(directory: Path | str) -> bool:
+    directory = Path(directory)
+    return (directory / VECTORS_FILE).exists() and (directory / META_FILE).exists()
+
+
+def legacy_index_exists(directory: Path | str) -> bool:
+    directory = Path(directory)
+    return not index_exists(directory) and any((directory / f).exists() for f in LEGACY_FILES)
 
 
 class FAISSVectorStore:
@@ -48,20 +63,34 @@ class FAISSVectorStore:
             results.append(entry)
         return results
 
+    # Vectors are saved as a plain .npy array and metadata as JSON. Neither format
+    # can carry code, unlike the pickle and faiss.read_index files used before.
     def save(self, directory: Path | str) -> None:
-        directory = Path(directory)
-        directory.mkdir(parents=True, exist_ok=True)
-        faiss.write_index(self.index, str(directory / "faiss.index"))
-        with open(directory / "metadata.pkl", "wb") as f:
-            pickle.dump({"metadata": self.metadata, "texts": self.texts}, f)
+        directory = private_dir(directory)
+        n = self.index.ntotal
+        vecs = self.index.reconstruct_n(0, n) if n else np.zeros((0, self.dim), dtype=np.float32)
+        with open(directory / VECTORS_FILE, "wb") as f:
+            np.save(f, np.ascontiguousarray(vecs, dtype=np.float32), allow_pickle=False)
+        (directory / META_FILE).write_text(json.dumps({"dim": int(self.index.d), "metadata": self.metadata}))
 
     def load(self, directory: Path | str) -> None:
         directory = Path(directory)
-        self.index = faiss.read_index(str(directory / "faiss.index"))
-        with open(directory / "metadata.pkl", "rb") as f:
-            data = pickle.load(f)
-        self.metadata = data["metadata"]
-        self.texts = data["texts"]
+        vecs = np.load(directory / VECTORS_FILE, allow_pickle=False)
+        data = json.loads((directory / META_FILE).read_text())
+        metadata = data.get("metadata") if isinstance(data, dict) else None
+        dim = data.get("dim") if isinstance(data, dict) else None
+        if (
+            not isinstance(metadata, list) or not isinstance(dim, int) or vecs.dtype != np.float32
+            or vecs.ndim != 2 or vecs.shape != (len(metadata), dim)
+            or not all(isinstance(m, dict) and isinstance(m.get("text"), str) for m in metadata)
+        ):
+            raise ValueError("The index files don't match each other. Rebuild the index.")
+        self.dim = dim
+        self.index = faiss.IndexFlatIP(dim)
+        if len(vecs):
+            self.index.add(np.ascontiguousarray(vecs))
+        self.metadata = metadata
+        self.texts = [m["text"] for m in metadata]
 
     @property
     def total_chunks(self) -> int:

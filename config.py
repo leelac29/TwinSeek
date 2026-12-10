@@ -20,9 +20,6 @@ class Config:
     top_k_final: int = 5           # after reranker (or final cut)
     rrf_k: int = 60                # RRF constant
 
-    # Reranker
-    reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
-
     # LLM
     llm_model: str = "gemini-3.8-flash"
     max_tokens: int = 1024

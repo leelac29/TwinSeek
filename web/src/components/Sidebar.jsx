@@ -1,9 +1,9 @@
 import { NavLink } from 'react-router-dom'
-import { IconAdjustmentsHorizontal, IconFiles, IconMessageCircle, IconStack2 } from '@tabler/icons-react'
+import { IconAdjustmentsHorizontal, IconFiles, IconLogout, IconMessageCircle, IconStack2, IconUser } from '@tabler/icons-react'
 import { useStatus } from '../status.jsx'
 import { plural } from '../format.js'
 
-export default function Sidebar() {
+export default function Sidebar({ user, onSignOut }) {
   const { status, error } = useStatus()
   const running = status?.job?.state === 'running'
   let label = 'Index ready'
@@ -44,6 +44,12 @@ export default function Sidebar() {
             <span className="side-meta mono">{status.embedding_model}</span>
           </>
         )}
+      </div>
+      <div className="side-user">
+        <span className="side-user-name"><IconUser size={16} stroke={1.5} aria-hidden="true" />{user}</span>
+        <button type="button" className="btn btn-ghost btn-xs" onClick={onSignOut}>
+          <IconLogout size={14} stroke={1.5} aria-hidden="true" />Sign out
+        </button>
       </div>
     </nav>
   )

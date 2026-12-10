@@ -1,5 +1,18 @@
 // Thin client for the knowledge base API (server/app.py).
 
+// The server puts a per-start API token in index.html, and every /api call must send it
+// back (see server/security.py). Other websites can't read the page, so they don't have it.
+// In development (npm run dev), the Vite proxy adds the token instead: see vite.config.js.
+const tokenMeta = typeof document !== 'undefined' ? document.querySelector('meta[name="kb-token"]') : null
+const CLIENT_HEADERS = tokenMeta && tokenMeta.content ? { 'X-KB-Token': tokenMeta.content } : {}
+
+// Any 401 means the session ended (expired, signed out elsewhere, server restarted).
+// App.jsx listens for this and shows the sign-in screen.
+export const SIGNED_OUT_EVENT = 'kb:signed-out'
+function signedOut() {
+  window.dispatchEvent(new Event(SIGNED_OUT_EVENT))
+}
+
 function messageOf(data, status) {
   const d = data && data.detail
   if (d && typeof d === 'object' && !Array.isArray(d) && d.message) return d.message
@@ -8,7 +21,7 @@ function messageOf(data, status) {
 }
 
 async function req(method, url, body, isForm = false) {
-  const opts = { method, headers: {} }
+  const opts = { method, headers: { ...CLIENT_HEADERS } }
   if (body !== undefined) {
     if (isForm) opts.body = body
     else {
@@ -27,6 +40,7 @@ async function req(method, url, body, isForm = false) {
   let data = null
   try { data = await r.json() } catch { /* empty body */ }
   if (!r.ok) {
+    if (r.status === 401 && url !== '/api/login') signedOut()
     const e = new Error(messageOf(data, r.status))
     e.status = r.status
     e.detail = data && data.detail
@@ -38,6 +52,9 @@ async function req(method, url, body, isForm = false) {
 const enc = encodeURIComponent
 
 export const api = {
+  login: (username, password) => req('POST', '/api/login', { username, password }),
+  logout: () => req('POST', '/api/logout'),
+  me: () => req('GET', '/api/me'),
   status: () => req('GET', '/api/status'),
   conversation: () => req('GET', '/api/conversation'),
   resetConversation: () => req('POST', '/api/conversation/reset'),
@@ -64,7 +81,7 @@ export async function askStream(question, rerank, onEvent) {
   try {
     r = await fetch('/api/ask', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...CLIENT_HEADERS, 'Content-Type': 'application/json' },
       body: JSON.stringify({ question, rerank }),
     })
   } catch {
@@ -72,6 +89,7 @@ export async function askStream(question, rerank, onEvent) {
     return
   }
   if (!r.ok || !r.body) {
+    if (r.status === 401) signedOut()
     let data = null
     try { data = await r.json() } catch { /* empty body */ }
     onEvent({ type: 'error', message: messageOf(data, r.status) })

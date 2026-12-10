@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from config import BASE_DIR, cfg
+from core.fs import private_dir
 from rag.pipeline import _build_system_prompt
 
 STATE_DIR = BASE_DIR / ".kb"
 SETTINGS_FILE = STATE_DIR / "settings.json"
+HISTORY_FILE = STATE_DIR / "settings_history.jsonl"
 
 # Answer models offered in Settings. Availability is checked against the API
 # key at runtime (the model list API also lists models that then return 404).
@@ -91,7 +94,7 @@ def load() -> Dict[str, Any]:
 
 
 def save(values: Dict[str, Any]) -> None:
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    private_dir(STATE_DIR)
     tmp = SETTINGS_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(values, indent=2))
     tmp.replace(SETTINGS_FILE)
@@ -143,3 +146,14 @@ def validate(raw: Dict[str, Any]) -> Dict[str, Any]:
     if errors:
         raise SettingsError(errors)
     return out
+
+
+def record_history(old: Dict[str, Any], new: Dict[str, Any]) -> None:
+    """Append the settings being replaced to an append-only history, so changes can be reviewed and undone."""
+    changed = sorted(k for k in new if old.get(k) != new.get(k))
+    if not changed:
+        return
+    private_dir(STATE_DIR)
+    entry = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "changed": changed, "previous": old}
+    with open(HISTORY_FILE, "a") as f:
+        f.write(json.dumps(entry) + "\n")

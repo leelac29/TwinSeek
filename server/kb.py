@@ -7,8 +7,8 @@ traced retrieval, citations, incremental indexing with progress, and settings.
 from __future__ import annotations
 
 import hashlib
-import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -21,25 +21,27 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import numpy as np
 from google import genai
-from pypdf import PdfReader
 
 from config import BASE_DIR, cfg
 from core.bm25_store import BM25Store
 from core.cache import QueryCache
 from core.document_processor import (
     Chunk,
+    PdfError,
     _split_text,
+    check_pdf,
     chunk_pdf_pages,
     chunk_text,
     read_pdf_pages,
     read_text_file,
 )
 from core.embeddings import get_embedding_model
+from core.fs import private_dir
 from core.hybrid_search import reciprocal_rank_fusion
 from core.memory import ConversationMemory
 from core.reranker import Reranker
-from core.vector_store import FAISSVectorStore
-from rag.pipeline import _build_user_prompt
+from core.vector_store import VECTORS_FILE, FAISSVectorStore, index_exists, legacy_index_exists
+from rag.pipeline import UNTRUSTED_RULE, _build_user_prompt
 
 from server import evidence as E
 from server import settings as S
@@ -49,6 +51,10 @@ INDEX_DIR = cfg.index_dir
 MANIFEST_NAME = "manifest.json"
 MODEL_STATUS_FILE = S.STATE_DIR / "model_status.json"
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+MAX_UPLOAD_FILES = 20
+MAX_REQUEST_BYTES = 100 * 1024 * 1024
+# Removed documents and replaced versions are deleted after this many days.
+RETENTION_DAYS = int(os.environ.get("KB_RETENTION_DAYS", "30"))
 EMBED_BATCH = 32
 MAX_EXCHANGES = 50
 MODEL_CHECK_MAX_AGE = 24 * 3600
@@ -60,6 +66,9 @@ CITATION_RULE = (
     "When a sentence uses information from a passage, end that sentence with the passage's number, "
     "for example [1] or [2][3]. Cite only with these numbers, never by file name or page."
 )
+
+
+log = logging.getLogger("kb")
 
 
 class Busy(RuntimeError):
@@ -105,7 +114,10 @@ def friendly_error(exc: Exception, model: Optional[str] = None) -> str:
         return "The Gemini API had a temporary problem. Try again in a moment."
     if isinstance(exc, (ConnectionError, TimeoutError)) or "connect" in msg.lower():
         return "Couldn't reach the Gemini API. Check the internet connection, then try again."
-    return f"Something went wrong: {msg[:200]}"
+    # Unknown errors can hold paths or internals: log them here, show only a reference.
+    ref = uuid.uuid4().hex[:8]
+    log.error("Unexpected error (ref %s)", ref, exc_info=exc)
+    return f"Something went wrong (reference {ref}). The details are in the server log."
 
 
 class KnowledgeBase:
@@ -124,6 +136,7 @@ class KnowledgeBase:
         self._pages_cache: Dict[str, Tuple[float, List[Tuple[Optional[int], str]]]] = {}
         self.model_status: Dict[str, Dict[str, Any]] = self._load_model_status()
         self._load_index()
+        self._purge_old_files()
 
     # ------------------------------------------------------------ index files
 
@@ -135,7 +148,17 @@ class KnowledgeBase:
         }
 
     def _load_index(self) -> None:
-        if (INDEX_DIR / "faiss.index").exists():
+        if legacy_index_exists(INDEX_DIR):
+            log.warning("The index in %s uses the old pickle format, which is no longer loaded. "
+                        "Use Rebuild in Settings or Documents to index the files again.", INDEX_DIR)
+            manifest_path = INDEX_DIR / MANIFEST_NAME
+            if manifest_path.exists():
+                manifest = json.loads(manifest_path.read_text())
+                # Keep the document list so "Rebuild" knows what to index; there are no passages yet.
+                self.manifest = {**self._empty_manifest(), "documents": {
+                    name: {**d, "passages": 0} for name, d in manifest.get("documents", {}).items()
+                }}
+        elif index_exists(INDEX_DIR):
             self.vs.load(INDEX_DIR)
             self.bm.load(INDEX_DIR)
             manifest_path = INDEX_DIR / MANIFEST_NAME
@@ -152,13 +175,13 @@ class KnowledgeBase:
         cfg.embedding_model = f"models/{self.manifest['embedding_model']}"
 
     def _bootstrap_manifest(self) -> Dict[str, Any]:
-        at = datetime.fromtimestamp((INDEX_DIR / "faiss.index").stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
+        at = datetime.fromtimestamp((INDEX_DIR / VECTORS_FILE).stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
         docs: Dict[str, Dict[str, Any]] = {}
         for m in self.vs.metadata:
             d = docs.setdefault(m["source"], {"name": m["source"], "path": m.get("source_path"), "passages": 0})
             d["passages"] += 1
         for name, d in docs.items():
-            path = Path(d["path"]) if d.get("path") else FILES_DIR / name
+            path = self._abs(d["path"]) if d.get("path") else FILES_DIR / name
             d.update(self._doc_facts(path))
             d["indexed_at"] = at
         return {
@@ -169,7 +192,7 @@ class KnowledgeBase:
 
     @staticmethod
     def _write_manifest(directory: Path, manifest: Dict[str, Any]) -> None:
-        directory.mkdir(parents=True, exist_ok=True)
+        private_dir(directory)
         (directory / MANIFEST_NAME).write_text(json.dumps(manifest, indent=2))
 
     @staticmethod
@@ -181,8 +204,17 @@ class KnowledgeBase:
 
     @staticmethod
     def _abs(path: str) -> Path:
+        """The document's path, always inside files/.
+
+        Paths come from manifest.json or CLI metadata. A path outside files/ (absolute,
+        or with ..) is never followed: it maps to files/<name>, which may not exist.
+        """
         p = Path(path)
-        return p if p.is_absolute() else BASE_DIR / p
+        p = (p if p.is_absolute() else BASE_DIR / p).resolve()
+        files = FILES_DIR.resolve()
+        if files in p.parents:
+            return p
+        return files / Path(path).name
 
     def _read_pages(self, path: Path, fresh: bool = False) -> List[Tuple[Optional[int], str]]:
         key = str(path.resolve())
@@ -330,11 +362,14 @@ class KnowledgeBase:
         with self.lock:
             return bool(self.job and self.job["state"] == "running")
 
-    def save_uploads(self, files: List[Tuple[str, bytes]]) -> Tuple[List[Path], List[Dict[str, str]]]:
+    def save_uploads(self, files: List[Tuple[str, bytes]]) -> Tuple[List[Path], List[Dict[str, str]], List[str]]:
+        """Save valid uploads into files/. Returns (saved paths, rejected files, names that replaced a file)."""
         if self.job_running():
             raise Busy("Indexing is already running. Add files when it finishes.")
         saved: List[Path] = []
         rejected: List[Dict[str, str]] = []
+        replaced: List[str] = []
+        taken = set()
         for raw_name, data in files:
             name = safe_name(raw_name or "")
             ext = Path(name).suffix
@@ -347,23 +382,32 @@ class KnowledgeBase:
                 err = "This file is empty"
             elif len(data) > MAX_UPLOAD_BYTES:
                 err = "Larger than 25 MB"
-            elif ext == ".pdf":
-                try:
-                    if not data.startswith(b"%PDF"):
-                        raise ValueError
-                    PdfReader(io.BytesIO(data))
-                except Exception:
-                    err = "This PDF could not be opened"
+            elif name in taken:
+                err = "This file name is listed twice in this upload"
+            elif ext == ".pdf" and not data.startswith(b"%PDF"):
+                err = "This PDF could not be opened"
             if err:
                 rejected.append({"name": raw_name, "error": err})
                 continue
-            FILES_DIR.mkdir(parents=True, exist_ok=True)
+            private_dir(FILES_DIR)
             path = FILES_DIR / name
             tmp = path.with_name(f".{name}.upload")
             tmp.write_bytes(data)
+            if ext == ".pdf":
+                try:
+                    check_pdf(tmp)  # parsed in a limited child process, not in the server
+                except PdfError as exc:
+                    tmp.unlink(missing_ok=True)
+                    rejected.append({"name": raw_name, "error": str(exc) if exc.too_many_pages else "This PDF could not be opened"})
+                    continue
+            if path.exists():
+                # Keep the previous version instead of overwriting it silently.
+                self._keep_copy(path, "versions")
+                replaced.append(name)
             tmp.replace(path)
+            taken.add(name)
             saved.append(path)
-        return saved, rejected
+        return saved, rejected, replaced
 
     def start_job(self, kind: str, paths: Optional[List[Path]] = None, doc: Optional[str] = None) -> Dict[str, Any]:
         with self.lock:
@@ -387,15 +431,39 @@ class KnowledgeBase:
         return dict(job)
 
     def _archive_file(self, path: Path) -> None:
-        """Move a removed document out of files/ (kept in .kb/removed, not deleted)."""
+        """Move a removed document out of files/ (kept in .kb/removed for RETENTION_DAYS)."""
+        self._keep_copy(path, "removed", move=True)
+
+    @staticmethod
+    def _keep_copy(path: Path, folder: str, move: bool = False) -> None:
         if not path.exists() or FILES_DIR.resolve() not in path.resolve().parents:
             return
-        dest_dir = S.STATE_DIR / "removed"
-        dest_dir.mkdir(parents=True, exist_ok=True)
+        private_dir(S.STATE_DIR)
+        dest_dir = private_dir(S.STATE_DIR / folder)
         dest = dest_dir / path.name
         if dest.exists():
-            dest = dest_dir / f"{path.stem}.{datetime.now().strftime('%Y%m%d-%H%M%S')}{path.suffix}"
-        shutil.move(str(path), str(dest))
+            dest = dest_dir / f"{path.stem}.{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}{path.suffix}"
+        if move:
+            shutil.move(str(path), str(dest))
+        else:
+            shutil.copy2(str(path), str(dest))
+
+    @staticmethod
+    def _purge_old_files() -> None:
+        """Delete removed documents and replaced versions older than RETENTION_DAYS."""
+        if RETENTION_DAYS <= 0:
+            return
+        cutoff = time.time() - RETENTION_DAYS * 86400
+        for folder in ("removed", "versions"):
+            d = S.STATE_DIR / folder
+            if not d.is_dir():
+                continue
+            for f in d.iterdir():
+                try:
+                    if f.is_file() and f.stat().st_mtime < cutoff:
+                        f.unlink()
+                except OSError:
+                    pass
 
     def _stage(self, job: Dict[str, Any], stage: int, detail: str = "") -> None:
         with self.lock:
@@ -437,7 +505,8 @@ class KnowledgeBase:
         read = []
         for name, path in targets:
             if not path.exists():
-                job["warnings"].append(f"{name} is missing from the files folder, so it was left out.")
+                with self.lock:
+                    job["warnings"].append(f"{name} is missing from the files folder, so it was left out.")
                 continue
             read.append((name, path, self._read_pages(path, fresh=True)))
 
@@ -453,7 +522,8 @@ class KnowledgeBase:
             facts = self._doc_facts(path, pages)
             facts["passages"] = len(chunks)
             if not chunks:
-                job["warnings"].append(f"No text found in {name}. Scanned pages can't be read, so it has no passages.")
+                with self.lock:
+                    job["warnings"].append(f"No text found in {name}. Scanned pages can't be read, so it has no passages.")
             new_docs[name] = facts
             new_chunks.extend(chunks)
 
@@ -493,11 +563,7 @@ class KnowledgeBase:
                 vs.metadata.append({**c.metadata, "chunk_id": c.chunk_id, "text": c.text})
                 vs.texts.append(c.text)
         bm = BM25Store()
-        if vs.metadata:
-            bm.add_chunks([
-                Chunk(text=m["text"], metadata={k: v for k, v in m.items() if k not in ("text", "chunk_id")})
-                for m in vs.metadata
-            ])
+        bm.set_entries(vs.metadata)
 
         # 5. Save to disk, then swap in the new index
         self._stage(job, 4)
@@ -515,7 +581,7 @@ class KnowledgeBase:
         vs.save(tmp)
         bm.save(tmp)
         self._write_manifest(tmp, new_manifest)
-        INDEX_DIR.mkdir(parents=True, exist_ok=True)
+        private_dir(INDEX_DIR)
         with self.lock:
             for f in tmp.iterdir():
                 os.replace(f, INDEX_DIR / f.name)
@@ -560,6 +626,7 @@ class KnowledgeBase:
         with self.lock:
             if self.job and self.job["state"] == "running":
                 raise Busy("Indexing is running. Save again when it finishes.")
+            S.record_history(self.settings, clean)
             self.settings = clean
             S.save(clean)
             self.memory.resize(clean["memory_window"])
@@ -597,7 +664,7 @@ class KnowledgeBase:
             return {}
 
     def _save_model_status(self) -> None:
-        S.STATE_DIR.mkdir(parents=True, exist_ok=True)
+        private_dir(S.STATE_DIR)
         with self.lock:
             MODEL_STATUS_FILE.write_text(json.dumps(self.model_status, indent=2))
 
@@ -676,7 +743,7 @@ class KnowledgeBase:
             "memory": _sha(memory_text),
         }, sort_keys=True)
         if s["cache_ttl"] > 0:
-            hit: Any = self.cache.get(question, cache_ctx)  # diskcache stores any picklable value
+            hit: Any = self.cache.get(question, cache_ctx)  # the cache stores JSON values
             if isinstance(hit, dict) and hit.get("v") == "kb-ui-1":
                 exchange = {**hit["exchange"], "id": uuid.uuid4().hex[:12], "cached": True,
                             "elapsed": round(time.perf_counter() - t0, 2), "created_at": now_iso()}
@@ -700,7 +767,7 @@ class KnowledgeBase:
             stage_model = s["llm_model"]
             with self.lock:
                 prompt = _build_user_prompt(question, final, self.memory)
-            system = s["system_prompt"].strip() + "\n\n" + CITATION_RULE
+            system = s["system_prompt"].strip() + "\n\n" + CITATION_RULE + "\n\n" + UNTRUSTED_RULE
             parts: List[str] = []
             stream = self._client.models.generate_content_stream(
                 model=s["llm_model"], contents=prompt,

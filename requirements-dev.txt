@@ -1,0 +1,3 @@
+# Tests and security checks. Not needed to run the app.
+pytest==9.2.0
+httpx==0.29.0

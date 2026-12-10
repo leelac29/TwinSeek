@@ -17,3 +17,6 @@ __pycache__/
 .index.tmp/
 web/node_modules/
 web/dist/
+
+# Playwright MCP screenshots and logs
+.playwright-mcp/
