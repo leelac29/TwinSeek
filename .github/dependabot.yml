@@ -6,6 +6,10 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    ignore:
+      # numpy 2.5+ needs Python 3.12; TwinSeek runs on 3.11 (Dockerfile, CI). Remove when moving to 3.12.
+      - dependency-name: numpy
+        versions: [">=2.5"]
   - package-ecosystem: npm
     directory: "/web"
     schedule:

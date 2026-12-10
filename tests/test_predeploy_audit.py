@@ -103,7 +103,7 @@ def test_route_probe_catches_state_change_outside_api():
     ("PD-07", "requirements-dev.txt", "pytest==", "rank-bm25==0.2.2\npytest==", "rank-bm25"),
     ("PD-07", "web/package.json", '"react": "19.3.1"', '"react": "^19.3.1"', "not an exact version"),
     # CI/CD
-    ("PD-08", ".github/workflows/pipeline.yml", "actions/checkout@11d5960a326750d5838078e36cf38b85af677262", "actions/checkout@v4",
+    ("PD-08", ".github/workflows/pipeline.yml", "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/checkout@v4",
      "not pinned to a commit SHA"),
     ("PD-08", ".github/workflows/pipeline.yml", "        run: python -m pytest -q",
      "        run: echo ${{ github.head_ref }} && python -m pytest -q", "template injection"),
