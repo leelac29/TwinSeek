@@ -63,9 +63,10 @@ sudo /opt/twinseek/twinseek.sh rollback ghcr.io/...@sha256:… --restore-data
 /opt/twinseek/
 ├── docker-compose.yml   # app (not published) + Caddy on 80/443 with automatic HTTPS
 ├── Caddyfile
-├── twinseek.sh          # deploy / rollback / status
-├── stack.env            # TWINSEEK_DOMAIN
+├── twinseek.sh          # deploy / rollback / status / preflight / configure
+├── stack.env            # TWINSEEK_DOMAIN, NGROK_DOMAIN
 ├── app.env              # GEMINI_API_KEY, KB_LOGIN_USER, KB_LOGIN_PASSWORD (root, 600)
+├── ngrok.env            # NGROK_AUTHTOKEN (root, 600; optional)
 ├── state/               # current, previous, last_backup, history.log
 └── backups/             # data snapshots (last 5)
 ```
@@ -74,6 +75,28 @@ The app container runs as a non-root user with a read-only filesystem, no Linux 
 `no-new-privileges`. Its only writable places are `/data` (the `twinseek_data` volume: documents, index,
 cache, `.kb`) and a `/tmp` tmpfs. Port 8000 is never published. Caddy terminates TLS and forwards to
 it over the private compose network.
+
+## Sharing with teammates through ngrok (optional)
+
+Besides `https://TWINSEEK_DOMAIN` (Caddy), the stack can open an ngrok tunnel to a fixed ngrok
+domain. The tunnel dials out from the VM, so it needs no DNS name and no open inbound ports.
+Everyone signs in with the `KB_LOGIN_USER` / `KB_LOGIN_PASSWORD` from `app.env`.
+
+1. In the [ngrok dashboard](https://dashboard.ngrok.com): copy **Your Authtoken**, and under
+   **Domains** claim your free static domain (e.g. `name.ngrok-free.app`).
+2. On the VM, run the interactive setup. It asks for every secret with hidden input (Enter keeps
+   the current value), offers a generated login password, writes the files root:600, runs
+   preflight, and restarts the live release with the new settings:
+
+   ```bash
+   az ssh vm --ip <VM_IP> -- -t 'sudo /opt/twinseek/twinseek.sh configure'
+   ```
+
+`twinseek.sh` starts the `ngrok` service whenever `stack.env` has `NGROK_DOMAIN` and `ngrok.env`
+has `NGROK_AUTHTOKEN`, so every deploy and rollback keeps the tunnel up. Leave the token empty in
+`configure` to turn it off. The `ngrok` container is locked down like the app (read-only, no
+capabilities, 256 MB) and the ngrok domain is added to `KB_ALLOWED_HOSTS` automatically.
+Free ngrok domains show a one-time "You are about to visit" page in each browser; click through.
 
 ## One-time setup
 
@@ -90,7 +113,7 @@ az ssh vm --ip <VM_IP> -- 'sudo TWINSEEK_DOMAIN=<label>.<region>.cloudapp.azure.
 
 # Fill in the secrets on the VM (never in GitHub). Preflight refuses the test/test demo login
 # and passwords under 12 characters.
-az ssh vm --ip <VM_IP> -- -t 'sudo nano /opt/twinseek/app.env'
+az ssh vm --ip <VM_IP> -- -t 'sudo /opt/twinseek/twinseek.sh configure'
 ```
 
 The NSG must allow inbound 80 and 443 (80 is needed for the certificate challenge and the HTTPS redirect).

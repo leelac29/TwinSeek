@@ -8,7 +8,7 @@ services:
     restart: unless-stopped
     env_file: app.env              # GEMINI_API_KEY, KB_LOGIN_USER, KB_LOGIN_PASSWORD (chmod 600)
     environment:
-      KB_ALLOWED_HOSTS: "${TWINSEEK_DOMAIN:?set TWINSEEK_DOMAIN},127.0.0.1,localhost"
+      KB_ALLOWED_HOSTS: "${TWINSEEK_DOMAIN:?set TWINSEEK_DOMAIN},${NGROK_DOMAIN:-},127.0.0.1,localhost"
       KB_DATA_DIR: /data
     volumes:
       - data:/data
@@ -42,6 +42,33 @@ services:
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "5" }
+
+  # Optional second way in: an ngrok tunnel to a fixed ngrok domain, so teammates can reach the app
+  # without DNS or open ports. twinseek.sh starts it only when ngrok.env holds NGROK_AUTHTOKEN and
+  # stack.env holds NGROK_DOMAIN. The tunnel dials out; nothing is published on the host.
+  ngrok:
+    image: ngrok/ngrok:3.39.13-alpine@sha256:a51a7637a70be573615b01852af0419c4ab9dc857601b3d61ea2a082be3ec0d3
+    profiles: [ngrok]
+    restart: unless-stopped
+    depends_on: [app]
+    env_file:
+      - path: ngrok.env            # NGROK_AUTHTOKEN (chmod 600)
+        required: false
+    # Run the binary directly: the image's entrypoint writes the token into a config file, which a
+    # read-only filesystem forbids. ngrok reads NGROK_AUTHTOKEN from the environment by itself.
+    entrypoint: ["ngrok"]
+    command: ["http", "http://app:8000", "--url", "https://${NGROK_DOMAIN:-unset.invalid}", "--log", "stdout"]
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/ngrok:uid=1000,gid=100,mode=700
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    networks: [internal]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
 
 volumes:
   data:

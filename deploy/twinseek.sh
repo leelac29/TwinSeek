@@ -9,6 +9,8 @@
 #                                                snapshot taken just before the current release
 #   twinseek.sh status                          current/previous release, health, backups
 #   twinseek.sh preflight                       VM checks before a release (deploy runs it too)
+#   twinseek.sh configure                       prompt for the secrets (Gemini key, login, ngrok)
+#                                                and write app.env / ngrok.env / stack.env
 #
 # State lives in /opt/twinseek: state/current, state/previous, state/last_backup,
 # state/history.log, and data snapshots in backups/.
@@ -28,7 +30,7 @@ die() { log "ERROR: $*"; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo)"
 cd "$ROOT"
 [ -f stack.env ] || die "$ROOT/stack.env is missing (TWINSEEK_DOMAIN=...). Run bootstrap-vm.sh first."
-[ -f app.env ] || die "$ROOT/app.env is missing (GEMINI_API_KEY=...). Run bootstrap-vm.sh first."
+[ -f app.env ] || [ "${1:-}" = configure ] || die "$ROOT/app.env is missing (GEMINI_API_KEY=...). Run: sudo $0 configure"
 # shellcheck disable=SC1091
 set -a; . ./stack.env; set +a
 mkdir -p "$STATE" "$BACKUPS"
@@ -86,8 +88,16 @@ restore() {
     _ "$(basename "$file")"
 }
 
+# The ngrok tunnel runs only when both its domain (stack.env) and its token (ngrok.env) exist.
+ngrok_enabled() { [ -n "${NGROK_DOMAIN:-}" ] && [ -s "$ROOT/ngrok.env" ]; }
+
 start() {
-  IMAGE="$1" compose up -d --remove-orphans app caddy
+  if ngrok_enabled; then
+    IMAGE="$1" compose --profile ngrok up -d --remove-orphans app caddy ngrok
+  else
+    IMAGE="$1" compose up -d --remove-orphans app caddy
+    IMAGE="$1" compose --profile ngrok rm -sf ngrok >/dev/null 2>&1 || true
+  fi
 }
 
 prune_images() {
@@ -230,6 +240,18 @@ cmd_preflight() {
   elif [ -z "$public" ]; then warn "$TWINSEEK_DOMAIN resolves to $resolved; could not read this VM's public IP to compare"
   else ok "$TWINSEEK_DOMAIN resolves to this VM ($public)"; fi
 
+  # ngrok: optional. If a domain is configured, its token must be there and private too.
+  if [ -n "${NGROK_DOMAIN:-}" ]; then
+    local ntoken
+    ntoken="$({ grep -E '^NGROK_AUTHTOKEN=' "$ROOT/ngrok.env" 2>/dev/null || true; } | tail -n 1 | cut -d= -f2-)"
+    if [ ${#ntoken} -lt 20 ]; then bad "NGROK_DOMAIN is set but ngrok.env has no NGROK_AUTHTOKEN"
+    elif [ "$(stat -c %U:%a ngrok.env || true)" != root:600 ]; then bad "ngrok.env must be root:600"
+    elif [[ ! "$NGROK_DOMAIN" =~ ^[a-z0-9.-]+$ ]]; then bad "NGROK_DOMAIN must be a bare host name (no https://, no path)"
+    else ok "ngrok tunnel configured for https://$NGROK_DOMAIN"; fi
+  else
+    ok "ngrok tunnel off (set NGROK_DOMAIN with: twinseek.sh configure)"
+  fi
+
   # Clock: TLS validation and certificate issuance fail on a skewed clock.
   if [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ]; then ok "clock is NTP-synchronised"; else bad "clock is not NTP-synchronised"; fi
 
@@ -254,12 +276,63 @@ cmd_preflight() {
   [ "$fails" -eq 0 ]
 }
 
+# Interactive: asks for each secret (input hidden), keeps the current value on Enter, and
+# writes the files root:600. Values never appear on the command line or in shell history.
+set_kv() {  # file key value: replace or append KEY=value without interpreting the value
+  local file="$1" key="$2" value="$3" tmp
+  tmp="$(mktemp "$file.XXXXXX")"
+  { grep -v -E "^$key=" "$file" 2>/dev/null || true; printf '%s=%s\n' "$key" "$value"; } > "$tmp"
+  chmod 600 "$tmp"; mv "$tmp" "$file"
+}
+
+ask() {  # ask <prompt> <current> <hidden 0|1> -> prints the new value
+  local reply shown="$2"
+  [ "$3" = 1 ] && [ -n "$2" ] && shown="(set, ${#2} chars)"
+  if [ "$3" = 1 ]; then read -r -s -p "$1 [${shown:-empty}]: " reply </dev/tty; echo >/dev/tty
+  else read -r -p "$1 [${shown:-empty}]: " reply </dev/tty; fi
+  printf '%s' "${reply:-$2}"
+}
+
+cmd_configure() {
+  [ -t 0 ] || [ -r /dev/tty ] || die "configure is interactive; connect with: az ssh vm --ip <ip> -- -t 'sudo $0 configure'"
+  touch app.env ngrok.env; chmod 600 app.env ngrok.env
+  local v pass
+  v="$(ask 'Gemini API key' "$(env_value GEMINI_API_KEY)" 1)"; set_kv app.env GEMINI_API_KEY "$v"
+  v="$(ask 'Login user name (not "test")' "$(env_value KB_LOGIN_USER)" 0)"; set_kv app.env KB_LOGIN_USER "$v"
+  pass="$(env_value KB_LOGIN_PASSWORD)"
+  if [ -z "$pass" ]; then
+    pass="$(head -c 18 /dev/urandom | base64 | tr -d '/+=' | cut -c1-20)"
+    echo "Generated a login password: $pass   (share it with your teammates; Enter keeps it)" >/dev/tty
+  fi
+  v="$(ask 'Login password (12+ chars)' "$pass" 1)"; set_kv app.env KB_LOGIN_PASSWORD "$v"
+  local ntoken
+  ntoken="$({ grep -E '^NGROK_AUTHTOKEN=' ngrok.env || true; } | tail -n 1 | cut -d= -f2-)"
+  v="$(ask 'ngrok authtoken (dashboard.ngrok.com > Your Authtoken; empty = no tunnel)' "$ntoken" 1)"
+  if [ -n "$v" ]; then
+    set_kv ngrok.env NGROK_AUTHTOKEN "$v"
+    v="$(ask 'ngrok domain (dashboard.ngrok.com > Domains, e.g. name.ngrok-free.app)' "${NGROK_DOMAIN:-}" 0)"
+    v="${v#https://}"; v="${v%%/*}"
+    set_kv stack.env NGROK_DOMAIN "$v"; chmod 644 stack.env
+  else
+    : > ngrok.env; set_kv stack.env NGROK_DOMAIN ""; chmod 644 stack.env
+  fi
+  echo "Saved. Checking:" >/dev/tty
+  # shellcheck disable=SC1091
+  set -a; . ./stack.env; set +a
+  cmd_preflight || true
+  if [ -n "$(read_state current)" ]; then
+    log "restarting $(read_state current) with the new settings"
+    start "$(read_state current)" && wait_healthy
+  fi
+}
+
 cmd_status() {
   echo "current:  $(read_state current)"
   echo "previous: $(read_state previous)"
   echo "backups:"; ls -1t "$BACKUPS"/*.tgz 2>/dev/null | head -n "$KEEP_BACKUPS" | sed 's/^/  /' || true
   echo "history (last 10):"; tail -n 10 "$STATE/history.log" 2>/dev/null | sed 's/^/  /' || true
-  compose ps 2>/dev/null || true
+  echo "urls:     https://${TWINSEEK_DOMAIN:-?}${NGROK_DOMAIN:+   https://$NGROK_DOMAIN (ngrok)}"
+  compose --profile ngrok ps 2>/dev/null || true
 }
 
 case "${1:-}" in
@@ -267,5 +340,6 @@ case "${1:-}" in
   rollback) shift; cmd_rollback "$@" ;;
   status) cmd_status ;;
   preflight) cmd_preflight ;;
-  *) sed -n '2,13p' "$0"; exit 2 ;;
+  configure) cmd_configure ;;
+  *) sed -n '2,15p' "$0"; exit 2 ;;
 esac
