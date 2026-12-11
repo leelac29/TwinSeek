@@ -2,7 +2,7 @@
 # All state (documents, index, cache, .kb) lives in /data, which deploy/ mounts as a volume.
 
 # ---- Web UI -------------------------------------------------------------------
-FROM node:22-slim AS web
+FROM node:25-slim AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
