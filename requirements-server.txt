@@ -1,5 +1,5 @@
 # Web app (server/ and web/). The RAG itself needs requirements.txt. Pinned exactly;
 # install from requirements.lock, which covers both files.
-fastapi==0.166.0
+fastapi==0.168.0
 uvicorn==0.56.0
 python-multipart==0.0.34
