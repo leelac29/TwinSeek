@@ -2,4 +2,4 @@
 # install from requirements.lock, which covers both files.
 fastapi==0.166.0
 uvicorn==0.56.0
-python-multipart==0.0.34
+python-multipart==0.0.37
