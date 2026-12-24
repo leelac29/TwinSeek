@@ -2,7 +2,7 @@
 # Install from the hash-locked file instead:  pip install --require-hashes -r requirements.lock
 # After changing a pin, regenerate the lock (see README, "Updating dependencies").
 faiss-cpu==1.16.1
-pypdf==7.3.1
+pypdf==7.4.2
 python-dotenv==1.2.4
 google-genai==3.8.0
 numpy==2.4.6
